@@ -3,6 +3,7 @@
 namespace Yajra\DataTables\Tests\Feature;
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use PHPUnit\Framework\Attributes\Test;
 use Yajra\DataTables\Tests\TestCase;
@@ -106,7 +107,7 @@ class DataTablesEditorEditTest extends TestCase
     }
 
     #[Test]
-    public function it_denies_authenticated_edit_when_policy_rejects_the_row()
+    public function it_rolls_back_the_batch_when_the_second_edit_is_denied()
     {
         $this->createUser();
         $this->createUser([
@@ -114,19 +115,29 @@ class DataTablesEditorEditTest extends TestCase
             'email' => 'jeffrey@laravel.com',
         ]);
 
+        $level = DB::transactionLevel();
         auth()->setUser(new GenericUser(['id' => 1]));
-        Gate::define('update', fn (GenericUser $user, $model): bool => $model->getKey() === 1);
+        $checked = [];
+        Gate::define('update', function (GenericUser $user, $model) use (&$checked): bool {
+            $checked[] = $model->getKey();
+
+            return $model->getKey() === $user->getAuthIdentifier();
+        });
 
         $response = $this->postJson('users', [
             'action' => 'edit',
             'data' => [
+                1 => ['name' => 'Changed'],
                 2 => [
                     'name' => 'Attacker',
                 ],
             ],
         ]);
 
-        $response->assertStatus(400);
+        $response->assertStatus(400)->assertJsonPath('data', []);
+        $this->assertSame([1, 2], $checked);
+        $this->assertSame($level, DB::transactionLevel());
+        $this->assertDatabaseHas('users', ['id' => 1, 'name' => 'Taylor']);
         $this->assertDatabaseHas('users', [
             'id' => 2,
             'name' => 'Jeffrey',
