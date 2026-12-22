@@ -26,6 +26,7 @@ This package is a plugin of [Laravel DataTables](https://github.com/yajra/larave
 ## Documentations
 
 - [Laravel DataTables Editor Manual](https://yajrabox.com/docs/laravel-datatables/editor-installation)
+- [Authorize Editor actions with Laravel policies and gates](#optional-action-permissions)
 - [jQuery DataTables Editor Manual](https://editor.datatables.net/manual/index)
 
 ## Laravel Version Compatibility
@@ -54,36 +55,102 @@ And that's it! Start building out some awesome DataTables Editor!
 
 ## Optional action permissions
 
-Existing editors keep their current behavior. Each enabled action defaults to `true` (allowed), even when the application has a matching policy. Protect private routes with Laravel's [authentication middleware](https://laravel.com/docs/13.x/authentication#protecting-routes). Use `auth` for the default guard or a configured guard such as `auth:staff`.
+**Authorization is opt-in for each action.** Omit an action from `$actionPermissions` or set it to `true` to allow it without a Gate check, even if a matching policy exists. Set it to `false` to deny it, or use a Laravel ability name to check permission.
+
+Protect private routes with Laravel's [authentication middleware](https://laravel.com/docs/13.x/authentication#protecting-routes). Use `auth` for the default guard or `auth:staff` for a configured `staff` guard. Laravel passes the user from that guard to the policy.
 
 ```php
 use App\DataTables\UsersDataTableEditor;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/users/editor', UsersDataTableEditor::class)->middleware('auth:staff');
+Route::post('/users/editor', UsersDataTableEditor::class)->middleware('auth');
 ```
 
-To opt in, map Editor action names to [Laravel abilities](https://laravel.com/docs/13.x/authorization) on your editor. You can configure just one action or use the full mapping below.
+### Use a model policy
+
+In `UsersDataTableEditor`, set `$model` to the model you edit. Map each Editor action to the ability you want Laravel to check. You can use just the entries you need.
 
 ```php
-protected array $actionPermissions = [
-    'create' => 'create',
-    'read' => 'view',
-    'edit' => 'update',
-    'remove' => 'delete',
-    'restore' => 'restore',
-    'forceDelete' => 'forceDelete',
-    'upload' => 'upload',
-    'remove2fa' => 'disableTwoFactor', // A registered custom action
-];
+namespace App\DataTables;
+
+use App\Models\User;
+use Yajra\DataTables\DataTablesEditor;
+
+class UsersDataTableEditor extends DataTablesEditor
+{
+    protected $model = User::class;
+
+    protected array $actionPermissions = [
+        'create' => 'create',
+        'read' => 'view',
+        'edit' => 'update',
+        'remove' => 'delete',
+        'restore' => 'restore',
+        'forceDelete' => 'forceDelete',
+        'upload' => 'upload',
+        'remove2fa' => 'disableTwoFactor', // If registered in $customActions
+    ];
+}
 ```
 
-- Omit an action or set it to `true` to leave it allowed without a Gate check. Set it to `false` to deny it.
-- A string calls Laravel Gate with the user selected by the route middleware. An undefined ability denies access. Guests need an explicit grant from a gate or policy that accepts a nullable user.
-- `read`, `edit`, `remove`, `restore` and `forceDelete` check each resolved row. `create`, `upload` and custom actions check the model class. Uploads and custom actions without a model use a standalone gate.
-- Register custom methods and handler classes in `$customActions` as usual. Editor checks the configured ability before dispatch. The handler must also authorize any individual records it loads.
+Laravel [automatically discovers](https://laravel.com/docs/13.x/authorization#policy-discovery) `App\Policies\UserPolicy` for `App\Models\User`. For each edited row, Editor calls `Gate::authorize('update', $record)`. Laravel then calls `UserPolicy::update($actor, $record)`. For `create`, Editor passes `User::class` and the policy receives only the authenticated user.
 
-For JSON requests, authentication middleware returns HTTP 401 when authentication is required. A denied permission returns HTTP 403 or the status chosen by the policy, with an Editor error and empty `data`. A denied read returns no partial results. The `unguard()` option only controls mass assignment.
+This example lets admins create users and lets users edit their own record. It assumes the editor cannot change the user's `role`. Implement the other abilities you map, since an undefined ability denies access.
+
+```php
+namespace App\Policies;
+
+use App\Models\User;
+
+class UserPolicy
+{
+    public function create(User $actor): bool
+    {
+        return $actor->role === 'admin';
+    }
+
+    public function update(User $actor, User $record): bool
+    {
+        return $actor->is($record);
+    }
+}
+```
+
+- `read`, `edit`, `remove`, `restore` and `forceDelete` check each resolved row. If the model has no `restore()` method, Editor also checks `edit` before updating the row.
+- `create`, `upload` and custom actions check the model class. Uploads and custom actions without a model use a standalone gate.
+- Register custom methods and handler classes in `$customActions` as usual. For example, Editor calls `UserPolicy::disableTwoFactor($actor)` before dispatching `remove2fa`. The handler must also authorize any individual records it loads.
+
+### Use a separate Editor policy
+
+To keep `UserPolicy` in place and apply a different rule to edits made through Editor, define a [named gate](https://laravel.com/docs/13.x/authorization#writing-gates) in `AppServiceProvider::boot()`.
+
+```php
+namespace App\Providers;
+
+use App\Policies\EditorPolicy;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        Gate::define('editor.users.update', [EditorPolicy::class, 'update']);
+    }
+}
+```
+
+Change just the `edit` entry above to `'edit' => 'editor.users.update'`. Laravel will call `EditorPolicy::update($actor, $record)` for that action. Other callers of the `update` ability still use `UserPolicy`.
+
+If `EditorPolicy` should handle `User` authorization **throughout the application**, [register it as the model policy](https://laravel.com/docs/13.x/authorization#manually-registering-policies). Replace the `Gate::define(...)` line in `boot()` with the following call and keep `'edit' => 'update'`. This replaces the discovered `UserPolicy`.
+
+```php
+Gate::policy(\App\Models\User::class, EditorPolicy::class);
+```
+
+### Authorization responses
+
+For JSON requests, authentication middleware returns HTTP 401 when authentication is required. On routes open to guests, a mapped ability requires an explicit grant from a gate or policy that accepts a nullable user. A denied permission returns HTTP 403 or the status chosen by the policy, with an Editor error and empty `data`. A denied read returns no partial results. The `unguard()` option only controls mass assignment.
 
 ## Bulk action transactions
 
