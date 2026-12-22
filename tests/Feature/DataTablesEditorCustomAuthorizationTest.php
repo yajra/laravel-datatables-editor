@@ -8,6 +8,7 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Yajra\DataTables\DataTablesEditor;
 use Yajra\DataTables\Tests\Editors\AuthorizedUsersDataTableEditor;
@@ -111,5 +112,62 @@ class DataTablesEditorCustomAuthorizationTest extends TestCase
 
         Gate::define('preview', fn (?GenericUser $user): bool => true);
         $this->postJson('users', ['action' => 'preview'])->assertUnauthorized();
+    }
+
+    public static function allowedPreviewPermissions(): iterable
+    {
+        yield 'no permissions' => [[]];
+        yield 'only another action is mapped' => [['read' => 'view']];
+        yield 'explicitly allowed' => [['preview' => true]];
+    }
+
+    #[DataProvider('allowedPreviewPermissions')]
+    public function test_allowed_actions_keep_editor_errors_for_auth_exceptions(array $permissions): void
+    {
+        $this->bindPreviewEditor($permissions);
+        $this->assertPreviewReturnsEditorError();
+
+        $this->actingAs(new GenericUser(['id' => 1]));
+        $this->assertPreviewReturnsEditorError();
+    }
+
+    #[Test]
+    public function it_resets_permission_handling_after_a_denial_on_the_same_editor(): void
+    {
+        $this->bindPreviewEditor(['create' => 'create']);
+        $this->postJson('users', ['action' => 'create'])->assertForbidden();
+
+        $this->assertPreviewReturnsEditorError();
+    }
+
+    private function assertPreviewReturnsEditorError(): void
+    {
+        $this->postJson('users', ['action' => 'preview'])
+            ->assertBadRequest()
+            ->assertJsonPath('action', 'preview')
+            ->assertJsonPath('data', [])
+            ->assertJsonStructure(['error']);
+    }
+
+    private function bindPreviewEditor(array $permissions): void
+    {
+        $editor = new class($permissions) extends UsersDataTableEditor
+        {
+            protected array $customActions = ['preview'];
+
+            public function __construct(array $permissions)
+            {
+                $this->actionPermissions = $permissions;
+            }
+
+            public function preview(Request $request): JsonResponse
+            {
+                auth()->authenticate();
+                Gate::authorize('previewDetails');
+
+                return $this->toJson([]);
+            }
+        };
+        $this->app->instance(UsersDataTableEditor::class, $editor);
     }
 }

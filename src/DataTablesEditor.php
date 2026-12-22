@@ -76,6 +76,8 @@ abstract class DataTablesEditor
      */
     protected array $actionPermissions = [];
 
+    private bool $permissionChecked = false;
+
     /**
      * @var null|class-string<TModel>|TModel
      */
@@ -121,6 +123,7 @@ abstract class DataTablesEditor
      */
     public function process(?Request $request = null): JsonResponse
     {
+        $this->permissionChecked = false;
         $request ??= request();
         $this->action = $request->get('action');
 
@@ -144,13 +147,15 @@ abstract class DataTablesEditor
             // @phpstan-ignore-next-line  method.nonObject
             return resolve($this->customActions[$this->action], ['editor' => $this])->handle($request);
         } catch (Throwable $exception) {
-            if ($this->actionPermissions !== []) {
+            if ($this->permissionChecked) {
                 if ($exception instanceof AuthenticationException) {
                     throw $exception;
                 }
 
                 if ($exception instanceof AuthorizationException) {
-                    return $this->toJson([], [], e($exception->getMessage()))
+                    $message = $exception->getMessage() ?: 'This action is unauthorized.';
+
+                    return $this->toJson([], [], e($message))
                         ->setStatusCode($exception->status() ?? JsonResponse::HTTP_FORBIDDEN);
                 }
             }
@@ -250,6 +255,8 @@ abstract class DataTablesEditor
         if ($permission === true) {
             return;
         }
+
+        $this->permissionChecked = true;
 
         if ($permission === false) {
             throw new AuthorizationException;

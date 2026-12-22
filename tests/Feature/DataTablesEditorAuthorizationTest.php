@@ -169,6 +169,38 @@ class DataTablesEditorAuthorizationTest extends TestCase
     }
 
     #[Test]
+    public function it_preserves_a_denial_when_only_the_fallback_edit_is_mapped(): void
+    {
+        $this->app->instance(UsersDataTableEditor::class, new class extends UsersDataTableEditor
+        {
+            protected array $actionPermissions = ['edit' => 'update'];
+        });
+        $this->createUser();
+        $this->actingAs(new GenericUser(['id' => 1]));
+        Gate::define('update', fn (GenericUser $user, User $row): bool => false);
+
+        $this->postJson('users', ['action' => 'restore', 'data' => [1 => ['name' => 'Changed']]])
+            ->assertForbidden()
+            ->assertJsonPath('action', 'restore')
+            ->assertJsonPath('data', []);
+        $this->assertDatabaseHas('users', ['id' => 1, 'name' => 'Taylor']);
+    }
+
+    #[Test]
+    public function it_returns_an_editor_error_for_an_empty_policy_denial_message(): void
+    {
+        $this->actingAs(new GenericUser(['id' => 1]));
+        Gate::define('create', fn (GenericUser $user) => Response::denyAsNotFound(''));
+
+        $response = $this->postJson('users', ['action' => 'create'])
+            ->assertNotFound()
+            ->assertJsonPath('action', 'create')
+            ->assertJsonPath('data', []);
+
+        $this->assertStringContainsString('This action is unauthorized.', $response->json('error'));
+    }
+
+    #[Test]
     public function it_checks_create_before_validation_and_preserves_the_policy_status(): void
     {
         $this->actingAs(new GenericUser(['id' => 1]));
@@ -178,12 +210,13 @@ class DataTablesEditorAuthorizationTest extends TestCase
         ])->assertForbidden();
 
         Gate::define('create', fn (GenericUser $user, string $class) => $class === User::class
-            ? Response::denyAsNotFound('Unavailable')
+            ? Response::denyAsNotFound('Unavailable <record>')
             : Response::allow());
 
         $this->postJson('users', ['action' => 'create', 'data' => [[]]])
             ->assertNotFound()
             ->assertJsonPath('data', [])
+            ->assertJsonPath('error', fn (string $error): bool => str_contains($error, 'Unavailable &lt;record&gt;'))
             ->assertJsonMissingPath('fieldErrors');
 
         $this->assertDatabaseCount('users', 0);
