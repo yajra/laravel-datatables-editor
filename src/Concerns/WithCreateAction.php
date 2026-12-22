@@ -20,6 +20,8 @@ trait WithCreateAction
      */
     public function create(Request $request): JsonResponse
     {
+        $this->authorizeAction('create');
+
         $model = $this->resolveModel();
         $connection = $model->getConnection();
         $affected = [];

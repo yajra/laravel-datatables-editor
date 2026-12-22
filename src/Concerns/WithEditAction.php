@@ -30,7 +30,15 @@ trait WithEditAction
                 $this->currentData = $data;
 
                 $model = $this->getBuilder()->findOrFail($key);
-                $this->authorizeAction($this->restoring ? 'restore' : 'update', $model, $data);
+                $restore = $this->restoring && method_exists($model, 'restore');
+                if ($this->restoring) {
+                    $this->authorizeAction('restore', $model, $data);
+                }
+
+                // Models without soft deletes fall back to an ordinary edit.
+                if (! $restore) {
+                    $this->authorizeAction('edit', $model, $data);
+                }
 
                 $validator = $this->getValidationFactory()
                     ->make(
@@ -50,7 +58,7 @@ trait WithEditAction
 
                 $data = $this->saving($model, $data);
 
-                if ($this->restoring && method_exists($model, 'restore')) {
+                if ($restore) {
                     $model->restore();
                 } else {
                     $model->fill($data)->save();

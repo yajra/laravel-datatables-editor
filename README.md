@@ -52,9 +52,42 @@ This package is a plugin of [Laravel DataTables](https://github.com/yajra/larave
 
 And that's it! Start building out some awesome DataTables Editor!
 
+## Optional action permissions
+
+Existing editors keep their current behavior. Each enabled action defaults to `true` (allowed), even when the application has a matching policy. Protect private routes with Laravel's [authentication middleware](https://laravel.com/docs/13.x/authentication#protecting-routes). Use `auth` for the default guard or a configured guard such as `auth:staff`.
+
+```php
+use App\DataTables\UsersDataTableEditor;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/users/editor', UsersDataTableEditor::class)->middleware('auth:staff');
+```
+
+To opt in, map Editor action names to [Laravel abilities](https://laravel.com/docs/13.x/authorization) on your editor. You can configure just one action or use the full mapping below.
+
+```php
+protected array $actionPermissions = [
+    'create' => 'create',
+    'read' => 'view',
+    'edit' => 'update',
+    'remove' => 'delete',
+    'restore' => 'restore',
+    'forceDelete' => 'forceDelete',
+    'upload' => 'upload',
+    'remove2fa' => 'disableTwoFactor', // A registered custom action
+];
+```
+
+- Omit an action or set it to `true` to leave it allowed without a Gate check. Set it to `false` to deny it.
+- A string calls Laravel Gate with the user selected by the route middleware. An undefined ability denies access. Guests need an explicit grant from a gate or policy that accepts a nullable user.
+- `read`, `edit`, `remove`, `restore` and `forceDelete` check each resolved row. `create`, `upload` and custom actions check the model class. Uploads and custom actions without a model use a standalone gate.
+- Register custom methods and handler classes in `$customActions` as usual. Editor checks the configured ability before dispatch. The handler must also authorize any individual records it loads.
+
+For JSON requests, authentication middleware returns HTTP 401 when authentication is required. A denied permission returns HTTP 403 or the status chosen by the policy, with an Editor error and empty `data`. A denied read returns no partial results. The `unguard()` option only controls mass assignment.
+
 ## Bulk action transactions
 
-Create, edit, remove, restore, and force-delete actions roll back the entire batch when validation or a model hook fails. Rolled-back batches return an empty `data` array. Action transactions preserve an existing caller-owned transaction; nested rollback requires database savepoint support. `process()` returns the existing error response format for both exceptions and PHP errors.
+Create, edit, remove, restore, and force-delete actions roll back the entire batch when authorization, validation or a model hook fails. Rolled-back batches return an empty `data` array. Action transactions preserve an existing caller-owned transaction. Nested rollback requires database savepoint support. `process()` returns the existing error response format for both exceptions and PHP errors.
 
 ## Contributing
 

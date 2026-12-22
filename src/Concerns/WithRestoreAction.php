@@ -16,6 +16,10 @@ trait WithRestoreAction
     {
         $this->restoring = true;
 
-        return $this->edit($request);
+        try {
+            return $this->edit($request);
+        } finally {
+            $this->restoring = false;
+        }
     }
 }

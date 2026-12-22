@@ -18,6 +18,10 @@ trait WithForceDeleteAction
     {
         $this->forceDeleting = true;
 
-        return $this->remove($request);
+        try {
+            return $this->remove($request);
+        } finally {
+            $this->forceDeleting = false;
+        }
     }
 }

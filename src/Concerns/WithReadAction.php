@@ -21,6 +21,8 @@ trait WithReadAction
             ->whereIn($model->getKeyName(), $ids)
             ->get()
             ->map(function (Model $model) {
+                $this->authorizeAction('read', $model);
+
                 $model->setAttribute('DT_RowId', (string) $model->getKey());
 
                 return $model;

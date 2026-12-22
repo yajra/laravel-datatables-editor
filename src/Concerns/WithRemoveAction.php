@@ -31,7 +31,7 @@ trait WithRemoveAction
                 $this->currentData = $data;
 
                 $model = $this->getBuilder()->findOrFail($key);
-                $this->authorizeAction($this->forceDeleting ? 'forceDelete' : 'delete', $model, $data);
+                $this->authorizeAction($this->forceDeleting ? 'forceDelete' : 'remove', $model, $data);
 
                 $validator = $this->getValidationFactory()
                     ->make(
