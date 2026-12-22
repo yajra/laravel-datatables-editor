@@ -6,6 +6,7 @@ namespace Yajra\DataTables;
 
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -13,7 +14,6 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Validation\ValidatesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Gate;
 use Throwable;
 use Yajra\DataTables\Concerns\WithCreateAction;
 use Yajra\DataTables\Concerns\WithEditAction;
@@ -69,8 +69,15 @@ abstract class DataTablesEditor
     protected array $customActions = [];
 
     /**
-     * Map Editor actions to Laravel abilities. Unlisted actions default to
-     * true (allow). Use false to deny an action unconditionally.
+     * Optional policy for this editor only.
+     *
+     * @var class-string|null
+     */
+    protected ?string $policy = null;
+
+    /**
+     * Override an action with a Laravel ability, true (allow) or false (deny).
+     * Unlisted actions use the editor policy when set, otherwise they are allowed.
      *
      * @var array<string, bool|string>
      */
@@ -251,7 +258,7 @@ abstract class DataTablesEditor
      */
     protected function authorizeAction(string $action, ?Model $model = null, array $data = []): void
     {
-        $permission = $this->actionPermissions[$action] ?? true;
+        $permission = $this->actionPermissions[$action] ?? $this->defaultActionPermission($action);
         if ($permission === true) {
             return;
         }
@@ -267,7 +274,35 @@ abstract class DataTablesEditor
             $subject = $subject::class;
         }
 
-        Gate::authorize($permission, $subject ?? []);
+        $gate = app(Gate::class);
+        if ($this->policy !== null) {
+            // Keep the current user resolver and hooks without changing the application's policy.
+            $gate = clone $gate;
+            $subject ??= static::class;
+            $gate->policy($subject instanceof Model ? $subject::class : $subject, $this->policy);
+
+            // Laravel falls back to a named gate when a policy method is missing.
+            // Only explicit ability mappings should opt into that fallback.
+            if (! isset($this->actionPermissions[$action]) && $gate->has($permission)) {
+                $gate->define($permission, static fn (): bool => false);
+            }
+        }
+
+        $gate->authorize($permission, $subject ?? []);
+    }
+
+    private function defaultActionPermission(string $action): bool|string
+    {
+        if ($this->policy === null) {
+            return true;
+        }
+
+        return match ($action) {
+            'read' => 'view',
+            'edit' => 'update',
+            'remove' => 'delete',
+            default => $action,
+        };
     }
 
     /**
