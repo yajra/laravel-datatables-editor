@@ -19,6 +19,8 @@ trait WithUploadAction
      */
     public function upload(Request $request): JsonResponse
     {
+        $this->authorizeAction('upload');
+
         $field = $request->input('uploadField');
 
         if (! $field || ! is_string($field)) {

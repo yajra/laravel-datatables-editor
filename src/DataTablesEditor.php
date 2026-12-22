@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Yajra\DataTables;
 
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -36,17 +39,7 @@ abstract class DataTablesEditor
     /** @use WithRemoveAction<TModel> */
     use WithRemoveAction;
 
-    /**
-     * Action performed by the editor.
-     */
-    protected ?string $action = null;
-
-    /**
-     * Allowed dataTables editor actions.
-     *
-     * @var string[]
-     */
-    protected array $actions = [
+    private const BUILT_IN_ACTIONS = [
         'create',
         'edit',
         'remove',
@@ -57,11 +50,40 @@ abstract class DataTablesEditor
     ];
 
     /**
+     * Action performed by the editor.
+     */
+    protected ?string $action = null;
+
+    /**
+     * Allowed dataTables editor actions.
+     *
+     * @var string[]
+     */
+    protected array $actions = self::BUILT_IN_ACTIONS;
+
+    /**
      * List of custom editor actions.
      *
      * @var array<array-key, string|class-string>
      */
     protected array $customActions = [];
+
+    /**
+     * Optional policy for this editor only.
+     *
+     * @var class-string|null
+     */
+    protected ?string $policy = null;
+
+    /**
+     * Override an action with a Laravel ability, true (allow) or false (deny).
+     * Unlisted actions use the editor policy when set, otherwise they are allowed.
+     *
+     * @var array<string, bool|string>
+     */
+    protected array $actionPermissions = [];
+
+    private bool $permissionChecked = false;
 
     /**
      * @var null|class-string<TModel>|TModel
@@ -108,16 +130,23 @@ abstract class DataTablesEditor
      */
     public function process(?Request $request = null): JsonResponse
     {
+        $this->permissionChecked = false;
         $request ??= request();
         $this->action = $request->get('action');
 
         throw_unless(
-            $this->isValidAction($request),
+            $this->action !== null && $this->isValidAction($request),
             DataTablesEditorException::class,
             'Invalid action requested!'
         );
 
         try {
+            // Reject disabled actions before any lookup, including empty batches.
+            $disabled = ($this->actionPermissions[$this->action] ?? true) === false;
+            if ($disabled || ! in_array($this->action, self::BUILT_IN_ACTIONS, true)) {
+                $this->authorizeAction($this->action);
+            }
+
             if (method_exists($this, $this->action)) {
                 return $this->{$this->action}($request);
             }
@@ -125,6 +154,19 @@ abstract class DataTablesEditor
             // @phpstan-ignore-next-line  method.nonObject
             return resolve($this->customActions[$this->action], ['editor' => $this])->handle($request);
         } catch (Throwable $exception) {
+            if ($this->permissionChecked) {
+                if ($exception instanceof AuthenticationException) {
+                    throw $exception;
+                }
+
+                if ($exception instanceof AuthorizationException) {
+                    $message = $exception->getMessage() ?: 'This action is unauthorized.';
+
+                    return $this->toJson([], [], e($message))
+                        ->setStatusCode($exception->status() ?? JsonResponse::HTTP_FORBIDDEN);
+                }
+            }
+
             $error = config('app.debug')
                 ? '<strong>Server Error:</strong> '.$exception->getMessage()
                 : $this->getUseFriendlyErrorMessage();
@@ -205,6 +247,62 @@ abstract class DataTablesEditor
         $this->model = $model;
 
         return $this;
+    }
+
+    /**
+     * Authorize a row, the configured model class, or a standalone ability.
+     *
+     * @param  TModel|null  $model
+     *
+     * @throws AuthorizationException
+     */
+    protected function authorizeAction(string $action, ?Model $model = null, array $data = []): void
+    {
+        $permission = $this->actionPermissions[$action] ?? $this->defaultActionPermission($action);
+        if ($permission === true) {
+            return;
+        }
+
+        $this->permissionChecked = true;
+
+        if ($permission === false) {
+            throw new AuthorizationException;
+        }
+
+        $subject = $model ?? $this->getModel();
+        if ($model === null && $subject instanceof Model) {
+            $subject = $subject::class;
+        }
+
+        $gate = app(Gate::class);
+        if ($this->policy !== null) {
+            // Keep the current user resolver and hooks without changing the application's policy.
+            $gate = clone $gate;
+            $subject ??= static::class;
+            $gate->policy($subject instanceof Model ? $subject::class : $subject, $this->policy);
+
+            // Laravel falls back to a named gate when a policy method is missing.
+            // Only explicit ability mappings should opt into that fallback.
+            if (! isset($this->actionPermissions[$action]) && $gate->has($permission)) {
+                $gate->define($permission, static fn (): bool => false);
+            }
+        }
+
+        $gate->authorize($permission, $subject ?? []);
+    }
+
+    private function defaultActionPermission(string $action): bool|string
+    {
+        if ($this->policy === null) {
+            return true;
+        }
+
+        return match ($action) {
+            'read' => 'view',
+            'edit' => 'update',
+            'remove' => 'delete',
+            default => $action,
+        };
     }
 
     /**
