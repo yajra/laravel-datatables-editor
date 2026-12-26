@@ -583,6 +583,13 @@ abstract class DataTablesEditor
 
         try {
             $rules      = $this->uploadRules();
+
+            if ($rules !== [] && (! is_string($field) || ! array_key_exists($field, $rules))) {
+                throw ValidationException::withMessages([
+                    'upload' => 'Uploads are not allowed for this field.',
+                ]);
+            }
+
             $fieldRules = ['upload' => $rules[$field] ?? []];
 
             $this->validate($request, $fieldRules, $this->messages(), $this->attributes());
