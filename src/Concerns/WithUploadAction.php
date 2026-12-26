@@ -28,6 +28,12 @@ trait WithUploadAction
         try {
             $storage = $this->getDisk();
             $rules = $this->uploadRules();
+            if ($rules !== [] && ! array_key_exists($field, $rules)) {
+                throw ValidationException::withMessages([
+                    'upload' => 'Uploads are not allowed for this field.',
+                ]);
+            }
+
             $fieldRules = ['upload' => $rules[$field] ?? []];
 
             $this->validate($request, $fieldRules, $this->messages(), $this->attributes());
