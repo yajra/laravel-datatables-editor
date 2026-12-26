@@ -1,3 +1,10 @@
+## [13.1.1](https://github.com/yajra/laravel-datatables-editor/compare/v13.1.0...v13.1.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **security:** reject upload field names not defined in uploadRules ([ac4cd56](https://github.com/yajra/laravel-datatables-editor/commit/ac4cd56c0c94fc93cc4c1545d8bb18ec246a8783))
+
 # [13.1.0](https://github.com/yajra/laravel-datatables-editor/compare/v13.0.1...v13.1.0) (2026-12-22)
 
 
