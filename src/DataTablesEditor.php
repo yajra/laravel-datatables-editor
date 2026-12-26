@@ -202,7 +202,7 @@ abstract class DataTablesEditor
     /**
      * Get eloquent builder of the model.
      *
-     * @return \Illuminate\Database\Eloquent\Builder<TModel>
+     * @return Builder<TModel>
      */
     protected function getBuilder(): Builder
     {
